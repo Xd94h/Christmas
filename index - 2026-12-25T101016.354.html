@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Love letter reel</title>
+<style>
+body{margin:0;background:#050307;color:#f6e6ee;font-family:system-ui,sans-serif;text-align:center}
+#ui{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px}
+button,label.btn{background:#24121d;color:#ffd6ea;border:1px solid #6b3657;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer}
+button:disabled{opacity:.4}
+input[type=text]{background:#160b12;color:#fff;border:1px solid #6b3657;border-radius:8px;padding:9px;font-size:14px}
+#msg{font-size:14px;min-height:20px;padding:0 10px 8px}
+#top{overflow:hidden;max-height:300px;transition:transform .7s ease,opacity .7s ease,max-height .7s ease}
+#top.hide{transform:translateY(-120%);opacity:0;max-height:0;pointer-events:none}
+canvas{display:block;margin:0 auto;max-width:100%;max-height:78vh;touch-action:manipulation;transition:max-height .7s ease}
+canvas.full{position:fixed;inset:0;z-index:5;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;object-fit:cover;background:#050307}
+@media (orientation:landscape){canvas.full{object-fit:contain}}
+#back{position:fixed;top:10px;right:10px;z-index:6;padding:6px 12px;font-size:13px;background:rgba(36,18,29,.7)}
+</style>
+</head>
+<body>
+<button id="back" hidden>✕ Back</button>
+<div id="top">
+<div id="ui">
+<label class="btn" id="pick" hidden>📷 Photo chuno<input id="file" type="file" accept="image/*" hidden></label>
+<button id="play" hidden>▶ Preview</button>
+<button id="rec" hidden>⏺ Video save karo</button>
+</div>
+<div id="msg">Photo load ho rahi hai...</div>
+</div>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// ===== Yahan apne hisaab se badlo =====
+const PHOTO = 'photo.jpg';   // is file ke saath wale folder mein rakho
+const SONG = 'song.mp3';     // ye bhi usi folder mein
+const REMOVE_BG = false;     // true = plain background kaala ho jayega
+const CAPTION1 = 'POV: I wrote "I love you" thousands of times...';
+const CAPTION2 = 'till the letter became you 🤍';
+const END_TEXT = ['send this to the one', "you'd write it for 🤍"];
+const FONT = 8, LINE = 8.6;           // chhota = zyada detail
+const LANGS = [['English','I love you'],['Hindi','मैं तुमसे प्यार करता हूँ'],['Bengali','আমি তোমাকে ভালোবাসি'],['Gujarati','હું તને પ્રેમ કરું છું'],
+['Tamil','நான் உன்னை காதலிக்கிறேன்'],['Telugu','నేను నిన్ను ప్రేమిస్తున్నాను'],['Marathi','माझं तुझ्यावर प्रेम आहे'],['Punjabi','ਮੈਂ ਤੈਨੂੰ ਪਿਆਰ ਕਰਦਾ ਹਾਂ'],
+['Kannada','ನಾನು ನಿನ್ನನ್ನು ಪ್ರೀತಿಸುತ್ತೇನೆ'],['Malayalam','ഞാൻ നിന്നെ സ്നേഹിക്കുന്നു'],['Urdu','میں تم سے پیار کرتا ہوں'],['French',"Je t'aime"],['Spanish','Te amo'],
+['Italian','Ti amo'],['German','Ich liebe dich'],['Korean','사랑해'],['Japanese','愛してる'],['Chinese','我爱你'],['Turkish','Seni seviyorum'],['Portuguese','Eu te amo'],
+['Russian','Я тебя люблю'],['Arabic','أحبك'],['Greek','Σ\'αγαπώ'],['Dutch','Ik hou van jou'],['Swedish','Jag älskar dig'],['Polish','Kocham cię'],
+['Finnish','Rakastan sinua'],['Swahili','Nakupenda'],['Vietnamese','Anh yêu em'],['Thai','ฉันรักคุณ'],['Indonesian','Aku cinta kamu'],['Filipino','Mahal kita'],['Hungarian','Szeretlek'],['Croatian','Volim te'],
+['Amharic','እወድሃለሁ'],['Odia','ମୁଁ ତୁମକୁ ଭଲ ପାଏ'],['Sinhala','මම ඔයාට ආදරෙයි'],['Armenian','Ես քեզ սիրում եմ'],['Hebrew','אני אוהב אותך'],['Persian','دوستت دارم'],
+['Ukrainian','Я тебе кохаю'],['Irish','Is breá liom thú'],['Welsh',"Rwy'n dy garu di"],['Hawaiian','Aloha au iā ʻoe'],['Malay','Saya cintakan awak'],['Afrikaans','Ek is lief vir jou'],
+['Norwegian','Jeg elsker deg'],['Czech','Miluji tě'],['Romanian','Te iubesc'],['Nepali','म तिमीलाई माया गर्छु'],['Albanian','Të dua'],['Icelandic','Ég elska þig']];
+// ======================================
+const $=id=>document.getElementById(id);
+const cv=$('c'),ctx=cv.getContext('2d');
+const LAND=innerWidth>innerHeight; // laptop = landscape, phone = portrait
+const W=LAND?1920:1080,H=LAND?1080:1920,S=2,DUR=22;
+cv.width=W;cv.height=H;
+let L=0,R=W-1; // photo ka left aur right kinara
+const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+const photo=mk(W,H),px=photo.getContext('2d',{willReadFrequently:true});
+const layer=mk(W*S,H*S),lx=layer.getContext('2d');
+let img=null,words=[],data=null,hero=null,raf=0,busy=false,taps=0;
+let spots=[[.42,.36],[.50,.55],[.68,.50],[.45,.15]].map(p=>({x:p[0]*W,y:p[1]*H}));
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+
+function removeBg(d){ // kinaron se milte-julte rang ko kaala karta hai (plain background ke liye)
+  const p=d.data,seen=new Uint8Array(W*H),st=[];
+  const push=(i,r,g,b)=>{if(seen[i])return;const j=i*4;
+    if(Math.abs(p[j]-r)+Math.abs(p[j+1]-g)+Math.abs(p[j+2]-b)<24){seen[i]=1;st.push(i)}};
+  const seed=i=>push(i,p[i*4],p[i*4+1],p[i*4+2]);
+  for(let x=L;x<=R;x+=4)seed(x);
+  for(let y=0;y<H*.75;y+=4){seed(y*W+L);seed(y*W+R)}
+  while(st.length){const i=st.pop(),j=i*4,r=p[j],g=p[j+1],b=p[j+2],x=i%W;
+    if(x>0)push(i-1,r,g,b);if(x<W-1)push(i+1,r,g,b);if(i>=W)push(i-W,r,g,b);if(i<W*(H-1))push(i+W,r,g,b)}
+  for(let i=0;i<W*H;i++)if(seen[i]){p[i*4]*=.04;p[i*4+1]*=.04;p[i*4+2]*=.04}
+}
+
+function build(){
+  const tall=LAND&&img.width/img.height<1.2;
+  const s=tall?H/img.height:Math.max(W/img.width,H/img.height),w=img.width*s,h=img.height*s;
+  L=Math.max(0,Math.ceil((W-w)/2));R=Math.min(W-1,Math.floor((W+w)/2)-1);
+  px.fillStyle='#000';px.fillRect(0,0,W,H);
+  px.drawImage(img,(W-w)/2,(H-h)*.3,w,h);
+  const d=px.getImageData(0,0,W,H);
+  if(REMOVE_BG){removeBg(d);px.putImageData(d,0,0)}
+  data=d.data;
+
+  // words ki rows
+  let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  words=[];lx.font=`700 ${FONT}px serif`;
+  const make=(x,y)=>{const l=LANGS[Math.floor(rnd()*LANGS.length)],w=lx.measureText(l[1]).width;return{t:l[1],lang:l[0],x,y,w,s:rnd()*10}};
+  const mw=t=>lx.measureText(t).width;
+  const row0=Math.round((H*.47-LINE/2)/LINE),hy=LINE/2+row0*LINE;
+  const fix=(name,x,y,col)=>{const l=LANGS.find(v=>v[0]===name);return{t:l[1],lang:name,x,y,w:mw(l[1]),s:rnd()*10,col}};
+  hero=fix('English',W/2-mw('I love you')/2,hy);
+  for(let r=0,y=LINE/2;y<H;y+=LINE,r++){
+    const d=r-row0;let fixed=[];
+    if(d===0)fixed=[hero];
+    if(d===-1){const g=fix('Gujarati',0,y,'#d9b8ff');g.x=W/2+8-g.w;fixed=[g,fix('Amharic',W/2+10,y,'#ffe3a0')]}
+    if(d===1){const g=fix('Telugu',0,y,'#d9b8ff');g.x=W/2-g.w*.45;fixed=[g]}
+    if(d===2){const g=fix('Spanish',0,y,'#d9b8ff');g.x=W/2-g.w-1;fixed=[g,fix('Hungarian',W/2+1,y,'#ffe3a0')]}
+    const from=fixed.length?fixed[0].x:W,to=fixed.length?fixed[fixed.length-1].x+fixed[fixed.length-1].w:W;
+    let x=-rnd()*30;
+    while(x<from-2){const o=make(x,y);if(fixed.length&&x+o.w>from-2)o.x=from-2-o.w;o.d=d;words.push(o);x+=o.w+2}
+    for(const o of fixed){o.d=d;words.push(o)}
+    if(fixed.length){x=to+2;while(x<W){const o=make(x,y);o.d=d;words.push(o);x+=o.w+2}}
+  }
+  for(const o of words){const i=(clamp(Math.round(o.y),0,H-1)*W+clamp(Math.round(o.x+o.w/2),0,W-1))*4;
+    o.r=data[i];o.g=data[i+1];o.b=data[i+2]}
+
+  // portrait: har akshar ke andar photo ka pixel (isi se face sharp dikhta hai)
+  lx.setTransform(S,0,0,S,0,0);lx.globalCompositeOperation='source-over';lx.clearRect(0,0,W,H);
+  lx.fillStyle='#fff';lx.textBaseline='middle';lx.font=`700 ${FONT}px serif`;
+  for(const o of words)lx.fillText(o.t,o.x,o.y);
+  lx.globalCompositeOperation='source-in';lx.filter='grayscale(1) contrast(1.25) brightness(1.35)';
+  lx.drawImage(photo,0,0,W,H);
+  lx.filter='grayscale(1)';lx.globalCompositeOperation='destination-over';lx.globalAlpha=.22;lx.drawImage(photo,0,0,W,H);
+  lx.globalAlpha=1;lx.filter='none';lx.globalCompositeOperation='source-over';
+}
+
+// camera: t (seconds) -> zoom aur center
+function camera(t){
+  const hx=hero.x+hero.w/2,hy=hero.y,Z=225/FONT,full={k:1,x:W/2,y:H/2};
+  const mix=(a,b,u)=>{u=ease(clamp(u));const k=a.k*Math.pow(b.k/a.k,u);
+    const f=Math.abs(a.k-b.k)<.01?u:(1/a.k-1/k)/(1/a.k-1/b.k);
+    return{k,x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f}};
+  const close={k:Z,x:hx,y:hy};
+  const near={k:Z*.8,x:hx,y:hy};
+  if(t<1.3)return mix(close,near,t/1.3);
+  if(t<5)return mix(near,full,(t-1.3)/3.7);
+  if(t<6.5)return full;
+  const pts=spots.map(p=>({k:2.6,x:p.x,y:p.y}));
+  if(t<16.5){const u=(t-6.5)/2.5,i=Math.floor(u);return mix(i?pts[i-1]:full,pts[i],(u-i)/.55)}
+  if(t<18)return mix(pts[3],full,(t-16.5)/1.5);
+  if(t<19.3)return full;
+  return mix(full,close,(t-19.3)/2.5);
+}
+
+const CODE=[[0,'// i wrote "I love you" for you… 🤍'],[.4,`const words = loveIn(${LANGS.length}) // languages`],[1,"camera.zoomOut({ from: 'I love you' })"],
+[3.5,'words.become(myPhoto).blackAndWhite()'],[6.5,'cursor.visit(eye, lips, ear, hair)'],[9,'spot.colour().shine().float()'],[19.3,"camera.zoomIn('I love you') // loop"]];
+
+function frame(t){
+  const c=camera(t),k=c.k;
+  const cx=clamp(c.x,W/2/k,W-W/2/k),cy=clamp(c.y,H/2/k,H-H/2/k);
+  const ax=k>6?c.x:cx,ay=k>6?c.y:cy;
+  const X=x=>(x-ax)*k+W/2,Y=y=>(y-ay)*k+H/2;
+  ctx.fillStyle='#050307';ctx.fillRect(0,0,W,H);
+  ctx.save();ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
+  ctx.textBaseline='middle';ctx.textAlign='left';
+  const far=clamp((3.6-k)/2.4);
+  let shown=0;
+  if(far>0){ctx.globalAlpha=far;ctx.drawImage(layer,X(0),Y(0),W*k,H*k);ctx.globalAlpha=1;shown=words.length}
+  if(far<1){
+    ctx.font=`700 ${FONT*k}px serif`;
+    const cols=['#f28fd6','#ffe3a0','#d9b8ff','#f6e6ff'];
+    const reach=t<19?1+Math.max(0,t-.9)*7:99, rows=t<1?1:t<19?1+Math.ceil((t-1)*9):999;
+    const tone=clamp((9-k)/7);
+    for(const o of words){const x=X(o.x),y=Y(o.y),w=o.w*k;
+      if(x>W||x+w<0||y<-FONT*k||y>H+FONT*k||Math.abs(o.d)>Math.max(rows,reach))continue;
+      shown++;
+      const lum=(.3*o.r+.6*o.g+.1*o.b)/255;
+      ctx.globalAlpha=(1-far)*(1-tone*(1-clamp(.15+lum*1.2)));
+      const col=o===hero?'#fff6c8':o.col||cols[Math.floor(o.s*7)%4];
+      ctx.fillStyle=col;
+      if(k>9){ctx.shadowColor=col;ctx.shadowBlur=o===hero?45:20}else ctx.shadowBlur=0;
+      if(o===hero){const a='I love ';ctx.fillText(a,x,y);ctx.fillStyle=ctx.shadowColor='#ff8fd8';ctx.fillText('you',x+ctx.measureText(a).width,y)}
+      else ctx.fillText(o.t,x,y)}
+    ctx.globalAlpha=1;ctx.shadowBlur=0;
+  }
+  // cursor + colour + float
+  if(t>6.5&&t<16.8){
+    const u=(t-6.5)/2.5,i=Math.min(3,Math.floor(u)),a=i?spots[i-1]:{x:W/2,y:H/2},b=spots[i],e=ease(clamp((u-i)/.55));
+    const mx=a.x+(b.x-a.x)*e+Math.sin(t*3)*8,my=a.y+(b.y-a.y)*e+Math.cos(t*2.3)*6;
+    const R=90,fade=clamp((t-6.5)*2)*clamp((16.8-t)*2);
+    const gl=ctx.createRadialGradient(X(mx),Y(my),0,X(mx),Y(my),R*k);
+    gl.addColorStop(0,`rgba(255,200,170,${.22*fade})`);gl.addColorStop(1,'rgba(255,120,180,0)');
+    ctx.globalCompositeOperation='lighter';ctx.fillStyle=gl;ctx.fillRect(0,0,W,H);ctx.globalCompositeOperation='source-over';
+    let label=null,best=1e9;
+    for(const o of words){const dx=o.x+o.w/2-mx,dy=o.y-my,d=Math.hypot(dx,dy);if(d>R)continue;
+      const n=(1-d/R)*fade;if(d<best){best=d;label=o}
+      const bo=v=>Math.round(clamp(v*1.25+35,0,255));
+      ctx.font=`700 ${FONT*k*(1+.45*n)}px serif`;ctx.fillStyle=`rgba(${bo(o.r)},${bo(o.g)},${bo(o.b)},${clamp(n*2.2)})`;
+      ctx.fillText(o.t,X(o.x),Y(o.y-n*7*(1+Math.sin(t*4+o.s))))}
+    const sx=X(mx),sy=Y(my);
+    ctx.fillStyle='#fff';ctx.strokeStyle='#000';ctx.lineWidth=3;ctx.beginPath();
+    [[0,0],[0,38],[10,29],[17,45],[25,41],[18,26],[31,26]].forEach((p,j)=>ctx[j?'lineTo':'moveTo'](sx+p[0],sy+p[1]));
+    ctx.closePath();ctx.stroke();ctx.fill();
+    if(label){ctx.font='600 28px sans-serif';const s=label.lang+' · '+label.t,w=ctx.measureText(s).width+30,bx=Math.min(sx+34,W-M-w-10);
+      ctx.fillStyle='rgba(30,12,28,.9)';ctx.fillRect(bx,sy+46,w,48);ctx.fillStyle='#ffd6ea';ctx.fillText(s,bx+15,sy+71)}
+  }
+  ctx.restore();
+}
+let M=0,cancel=null; // M = phone screen pe kinare se kitna kata
+function ui(playing){
+  $('top').classList.toggle('hide',playing);cv.classList.toggle('full',playing);$('back').hidden=!playing;
+  M=playing&&!LAND&&innerHeight>innerWidth?Math.max(0,(W-H*innerWidth/innerHeight)/2):0;
+  const el=document.documentElement;
+  if(playing){if(el.requestFullscreen)el.requestFullscreen().catch(()=>{})}
+  else if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+}
+function run(done){
+  cancelAnimationFrame(raf);ui(true);const t0=performance.now();
+  (function loop(now){const t=Math.max(0,(now-t0)/1000);frame(Math.min(t,DUR));
+    if(t<DUR)raf=requestAnimationFrame(loop);else if(done)done()})(t0);
+}
+
+function ready(i){
+  img=i;build();
+  spots=[[.42,.36],[.50,.55],[.68,.50],[.45,.15]].map(p=>({x:L+p[0]*(R-L),y:p[1]*H}));
+  taps=0;$('play').hidden=$('rec').hidden=true;frame(6);
+  $('msg').textContent='Photo pe 4 jagah tap karo: aankh → honth → kaan → baal';
+}
+function fallback(why){$('pick').hidden=false;$('msg').textContent=why}
+const first=new Image();
+first.onload=()=>{try{ready(first)}catch(err){img=null;fallback('Computer se direct kholne par photo.jpg load nahi hoti. GitHub pe chalegi. Abhi test ke liye photo chuno.')}};
+first.onerror=()=>fallback(PHOTO+' nahi mili. Is file ke saath rakho, ya abhi photo chuno.');
+first.src=PHOTO;
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const i=new Image();i.onload=()=>ready(i);i.src=URL.createObjectURL(f)};
+
+// ===== gaana =====
+const song=new Audio(SONG);song.loop=true;
+let ac=null,tap=null;
+function playSong(){
+  // sirf http(s) pe audio ko recording se jodte hain (file:// pe aawaz band ho jati hai)
+  if(!ac&&location.protocol.startsWith('http')){
+    ac=new AudioContext();const src=ac.createMediaElementSource(song);
+    tap=ac.createMediaStreamDestination();src.connect(ac.destination);src.connect(tap)}
+  if(ac)ac.resume();
+  song.currentTime=0;song.play().catch(()=>{});
+}
+cv.onclick=e=>{if(!img||busy||taps>3||cv.classList.contains('full'))return;const r=cv.getBoundingClientRect();
+  const x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height;
+  cancelAnimationFrame(raf);spots[taps++]={x,y};frame(6);
+  ctx.fillStyle='#ff6fb5';spots.slice(0,taps).forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,14,0,7);ctx.fill()});
+  $('msg').textContent=taps<4?`${taps}/4 ho gaya`:'Set ✔ Ab Preview dabao';
+  if(taps===4){$('play').hidden=$('rec').hidden=false;$('play').disabled=$('rec').disabled=false}};
+$('play').onclick=()=>{busy=true;playSong();run(()=>{busy=false;song.pause()})};
+$('rec').onclick=()=>{
+  if(!window.MediaRecorder||!cv.captureStream){$('msg').textContent='Is browser mein recording nahi hoti. Chrome use karo ya screen record karo.';return}
+  playSong();
+  const stream=cv.captureStream(30);if(tap)tap.stream.getAudioTracks().forEach(tr=>stream.addTrack(tr));
+  const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));
+  const rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:12e6}),chunks=[];
+  rec.ondataavailable=e=>chunks.push(e.data);
+  rec.onstop=()=>{cancel=null;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(chunks,{type}));
+    a.download='love-letter-reel.'+(type.includes('mp4')?'mp4':'webm');a.click();
+    busy=false;$('play').disabled=$('rec').disabled=false;$('msg').textContent='Video download ho gaya ✔'};
+  cancel=()=>{rec.onstop=null;rec.stop();$('msg').textContent='Recording cancel ho gayi'};
+  busy=true;$('play').disabled=$('rec').disabled=true;$('msg').textContent='Recording... 22 second tak is tab ko mat chhodo';
+  frame(0);rec.start();run(()=>setTimeout(()=>{rec.stop();song.pause()},200));
+};
+$('back').onclick=()=>{
+  cancelAnimationFrame(raf);song.pause();if(cancel){cancel();cancel=null}
+  busy=false;ui(false);$('play').disabled=$('rec').disabled=false;frame(6);
+};
+</script>
+</body>
+</html>
